@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="moushkov.vladimir.commander"
+          path="/moushkov/vladimir/commander/">
+    <key name="show-hidden" type="b">
+      <default>false</default>
+      <summary>Show hidden files</summary>
+      <description>Whether the directory listings include files whose names start with a dot.</description>
+    </key>
+    <key name="confirm-delete" type="b">
+      <default>true</default>
+      <summary>Confirm deletion</summary>
+      <description>Whether deleting entries asks for confirmation before they are moved to the trash.</description>
+    </key>
+    <key name="confirm-overwrite" type="b">
+      <default>true</default>
+      <summary>Confirm overwriting</summary>
+      <description>Whether copying or moving asks for confirmation when a file with the same name already exists at the destination.</description>
+    </key>
+    <key name="pane-maximized" type="b">
+      <default>true</default>
+      <summary>Bottom panes maximized</summary>
+      <description>Whether the viewer, terminal dock and help pane open in the maximized (full-screen) bottom state. The bottom area's maximize toggle persists the user's choice here.</description>
+    </key>
+    <key name="last-dir-a" type="s">
+      <default>''</default>
+      <summary>Last directory of the left panel</summary>
+      <description>Directory the left panel showed when the app last quit or navigated; restored at startup while the directory still exists.</description>
+    </key>
+    <key name="last-dir-b" type="s">
+      <default>''</default>
+      <summary>Last directory of the right panel</summary>
+      <description>Directory the right panel showed when the app last quit or navigated; restored at startup while the directory still exists.</description>
+    </key>
+  </schema>
+</schemalist>

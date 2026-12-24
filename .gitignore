@@ -1,0 +1,12 @@
+# Build trees
+build/
+build-asan/
+
+# Editor/OS noise
+*~
+*.swp
+.DS_Store
+
+# Test artifacts
+commander-test-big/
+gschemas.compiled
