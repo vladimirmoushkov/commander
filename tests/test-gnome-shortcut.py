@@ -28,7 +28,8 @@ def main():
         binary = build / "src/commander"
         binary.symlink_to(sys.executable)
         (build / "data/gschemas.compiled").touch()
-        env = os.environ | {"HOME": root, "XDG_CONFIG_HOME": root, "GSETTINGS_BACKEND": "keyfile"}
+        env = os.environ | {"HOME": root, "XDG_CONFIG_HOME": root, "XDG_DATA_HOME": root,
+                            "GSETTINGS_BACKEND": "keyfile", "GSETTINGS_SCHEMA_DIR": root}
 
         def run(*cmd, success=True):
             result = subprocess.run(cmd, text=True, capture_output=True, env=env)
@@ -37,6 +38,30 @@ def main():
             return (result.stdout if success else result.stderr).strip()
 
         args = [sys.executable, tool, "--build-dir", build]
+        # A local Shell extension has its own schema directory, invisible to
+        # the default GSettings source. A saved binding alone cannot prove
+        # the media-keys daemon succeeded in grabbing it.
+        (Path(root) / "shell.gschema.xml").write_text("""
+          <schemalist><schema id="org.gnome.shell" path="/org/gnome/shell/">
+            <key name="enabled-extensions" type="as"><default>['test@local']</default></key>
+            <key name="disabled-extensions" type="as"><default>[]</default></key>
+          </schema></schemalist>""")
+        extension = Path(root) / "gnome-shell/extensions/test@local"
+        schemas = extension / "schemas"
+        schemas.mkdir(parents=True)
+        (extension / "metadata.json").write_text('{"uuid":"test@local"}')
+        (schemas / "copy.gschema.xml").write_text("""
+          <schemalist><schema id="org.example.Copy" path="/org/example/copy/">
+            <key name="copy" type="as"><default>['&lt;Super&gt;c']</default></key>
+          </schema></schemalist>""")
+        for folder in (root, schemas):
+            run("glib-compile-schemas", "--strict", folder)
+        assert "test@local (copy)" in run(*args, "--check", success=False)
+        assert "test@local (copy)" in run(*args, success=False)
+        run("gsettings", "set", "org.gnome.shell", "disabled-extensions", "['test@local']")
+        run(*args, "--check")
+        run("gsettings", "reset", "org.gnome.shell", "disabled-extensions")
+        run("gsettings", "--schemadir", schemas, "set", "org.example.Copy", "copy", "[]")
         run("gsettings", "set", media, key, repr([existing]))
         run("gsettings", "set", custom + ":" + existing, "binding", "<Super>C")
         assert "already assigned" in run(*args, success=False)

@@ -41,6 +41,8 @@ For a per-user installation, run `meson install -C build`. Include `$HOME/.local
 
 GNOME users with Python 3, PyGObject and the GNOME Settings Daemon schemas can run `tools/gnome-shortcut.py` to make **Win+C** launch or focus the installed app. Use `--check` to check availability, `--build-dir build` for the checkout, or `--remove` to unregister the binding.
 
+If Win+C is saved but does nothing, check for a conflicting GNOME Shell extension shortcut. The helper checks standard keyboard settings and shortcuts stored in enabled extensions’ local schemas. Clear or change the conflicting shortcut in its own settings, then rerun the helper to register Win+C again.
+
 Install the relevant GVfs backends for SFTP, SMB and WebDAV. Authentication uses the desktop mount dialog. Media playback depends on GTK’s GStreamer backend and codecs. FFmpeg enables local video thumbnails.
 
 ## Settings and profiles

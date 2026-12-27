@@ -6,7 +6,7 @@ import shlex
 import shutil
 import sys
 
-from gi.repository import Gio
+from gi.repository import Gio, GLib
 
 MEDIA = "org.gnome.settings-daemon.plugins.media-keys"
 CUSTOM = MEDIA + ".custom-keybinding"
@@ -26,7 +26,45 @@ def uses_shortcut(value):
     return False
 
 
+def check_extensions(source):
+    """Shell extensions can grab a key before GNOME's media-keys service."""
+    schema = source.lookup("org.gnome.shell", True)
+    if not schema or not schema.has_key("enabled-extensions"):
+        return
+    shell = Gio.Settings.new_full(schema, None, None)
+    if schema.has_key("disable-user-extensions") and shell.get_boolean("disable-user-extensions"):
+        return
+    disabled = shell.get_strv("disabled-extensions") if schema.has_key("disabled-extensions") else []
+    roots = [GLib.get_user_data_dir(), *GLib.get_system_data_dirs()]
+    for uuid in shell.get_strv("enabled-extensions"):
+        if not uuid or "/" in uuid or uuid in (".", "..") or uuid in disabled:
+            continue
+        for root in roots:
+            folder = Path(root) / "gnome-shell/extensions" / uuid
+            if not (folder / "metadata.json").is_file():
+                continue
+            schemas = folder / "schemas"
+            if not (schemas / "gschemas.compiled").is_file():
+                break
+            try:
+                local = Gio.SettingsSchemaSource.new_from_directory(str(schemas), source, False)
+            except GLib.Error:
+                break
+            fixed, _ = local.list_schemas(False)
+            for name in fixed:
+                extension = local.lookup(name, False)
+                settings = Gio.Settings.new_full(extension, None, None)
+                for key in extension.list_keys():
+                    if extension.get_key(key).get_value_type().dup_string() != "as":
+                        continue
+                    if uses_shortcut(settings.get_strv(key)):
+                        raise ValueError(f"Win+C is already assigned to {uuid} ({key}). "
+                                         "Change that binding before registering Commander.")
+            break
+
+
 def check_other_bindings(source, paths):
+    check_extensions(source)
     for path in paths:
         if path != PATH and uses_shortcut(Gio.Settings.new_with_path(CUSTOM, path).get_string("binding")):
             raise ValueError(f"Win+C is already assigned at {path}")
@@ -91,6 +129,12 @@ def configure(args):
         print("Win+C", "configured" if PATH in paths and shortcut.get_string("binding") == BINDING
               and shortcut.get_string("command") == command else "available for", command)
         return
+    # A previous grab may have failed even when the setting was saved.
+    # Changing the binding explicitly asks GNOME to register it again.
+    if PATH in paths and shortcut.get_string("binding") == BINDING:
+        if not shortcut.set_string("binding", ""):
+            raise ValueError("Cannot refresh the Commander shortcut")
+        Gio.Settings.sync()
     shortcut.delay()
     for key, value in (("name", TITLE), ("command", command), ("binding", BINDING)):
         if not shortcut.set_string(key, value):
