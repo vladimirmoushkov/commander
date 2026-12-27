@@ -2044,10 +2044,9 @@ on_global_key (GtkEventControllerKey *controller, guint keyval,
       return TRUE;
     }
 
-  /* Plain Tab swaps panels too — unless the user is typing in the
-     viewer pane, a find bar or the address entry, where it belongs to
-     the widget (Tab there walks focus out, which reverts the edit). */
-  if (plain && !typing && !ctrl && !shift && keyval == GDK_KEY_Tab)
+  /* Leaving the address with Tab cancels the draft and switches panes.
+     Other text fields keep their normal focus traversal. */
+  if (plain && (!typing || typing_path) && !ctrl && !shift && keyval == GDK_KEY_Tab)
     {
       /* activate_panel(), not a bare focus: while maximized the other
          panel is hidden and must become the visible one (N2). */
@@ -2172,10 +2171,17 @@ static void
 panel_pressed (GtkGestureClick *click, int count, double x, double y, gpointer data)
 {
   (void) count;
-  (void) x;
-  (void) y;
-  set_source_panel (data, FILE_PANEL (gtk_event_controller_get_widget (
-    GTK_EVENT_CONTROLLER (click))));
+  CommanderWindow *self = data;
+  GtkWidget *panel = gtk_event_controller_get_widget (GTK_EVENT_CONTROLLER (click));
+  /* Empty listing space doesn't take focus. Without an explicit handoff
+   * the old address can still receive keys after the source pane changes. */
+  if (file_panel_path_editing (self->panel_a) || file_panel_path_editing (self->panel_b))
+    {
+      GtkWidget *hit = gtk_widget_pick (panel, x, y, GTK_PICK_DEFAULT);
+      if (!hit || !gtk_widget_get_ancestor (hit, GTK_TYPE_ENTRY))
+        gtk_widget_grab_focus (file_panel_get_view (FILE_PANEL (panel)));
+    }
+  set_source_panel (self, FILE_PANEL (panel));
 }
 
 static void

@@ -53,27 +53,39 @@ def main():
         (schemas / "copy.gschema.xml").write_text("""
           <schemalist><schema id="org.example.Copy" path="/org/example/copy/">
             <key name="copy" type="as"><default>['&lt;Super&gt;c']</default></key>
+            <key name="explorer" type="as"><default>['&lt;Super&gt;e']</default></key>
           </schema></schemalist>""")
         for folder in (root, schemas):
             run("glib-compile-schemas", "--strict", folder)
-        assert "test@local (copy)" in run(*args, "--check", success=False)
-        assert "test@local (copy)" in run(*args, success=False)
+        assert "test@local (explorer)" in run(*args, "--check", success=False)
+        assert "test@local (explorer)" in run(*args, success=False)
         run("gsettings", "set", "org.gnome.shell", "disabled-extensions", "['test@local']")
         run(*args, "--check")
         run("gsettings", "reset", "org.gnome.shell", "disabled-extensions")
-        run("gsettings", "--schemadir", schemas, "set", "org.example.Copy", "copy", "[]")
+        run("gsettings", "--schemadir", schemas, "set", "org.example.Copy", "explorer", "[]")
         run("gsettings", "set", media, key, repr([existing]))
-        run("gsettings", "set", custom + ":" + existing, "binding", "<Super>C")
+        run("gsettings", "set", custom + ":" + existing, "binding", "<Super>E")
         assert "already assigned" in run(*args, success=False)
         assert run("gsettings", "get", media, key) == repr([existing])
         run("gsettings", "set", custom + ":" + existing, "binding", "<Super>y")
         run(*args, "--check")
         assert run("gsettings", "get", media, key) == repr([existing])
         run(*args)
+        assert run("gsettings", "get", custom + ":" + target, "binding") == "'<Super>e'"
+
+        # Upgrade the old launcher in place. A conflict must leave the
+        # original launcher usable until the conflicting key is released.
+        run("gsettings", "set", custom + ":" + target, "binding", "<Super>c")
+        run("gsettings", "set", custom + ":" + existing, "binding", "<Mod4>e")
+        assert "already assigned" in run(*args, success=False)
+        assert run("gsettings", "get", custom + ":" + target, "binding") == "'<Super>c'"
+        run("gsettings", "set", custom + ":" + existing, "binding", "<Super>y")
+        run(*args)
         run(*args)
         assert "configured" in run(*args, "--check")
         assert run("gsettings", "get", media, key) == repr([existing, target])
-        assert run("gsettings", "get", custom + ":" + target, "binding") == "'<Super>c'"
+        assert run("gsettings", "get", custom + ":" + target, "binding") == "'<Super>e'"
+        assert run("gsettings", "--schemadir", schemas, "get", "org.example.Copy", "copy") == "['<Super>c']"
         command = run("gsettings", "get", custom + ":" + target, "command")
         import ast
         assert shlex.split(ast.literal_eval(command)) == ["env", f"GSETTINGS_SCHEMA_DIR={build / 'data'}", str(binary)]

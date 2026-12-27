@@ -20,6 +20,7 @@ Commander is a dual-pane file manager for GNOME. Select files in one pane, open 
 | F9 | Open settings and customize panel shortcuts |
 | F1 / Shift+/ | Open docked help or the keyboard guide |
 
+- **Edit a folder path** by clicking its name or pressing Ctrl+L. Press Enter or click the arrow to open it. Escape or × cancels the edit. Tab switches panes and discards the draft.
 - **Find files** can open matches in a working tab. Select results from several folders and copy them together. Result tabs last for the session. Refresh checks the listed paths again.
 - **Commands** includes the transfer center, remote connections, disk usage, duplicate detection, SHA-256 and SHA-512 checksums, tags and custom commands. Filter local tags with `tag:blue` or `tag:` in Ctrl+O. Tags stay with their paths.
 - **View** offers compact and thumbnail layouts, Git status and automatic preview. Git indicators and automatic preview start disabled.
@@ -39,9 +40,11 @@ GSETTINGS_SCHEMA_DIR="$PWD/build/data" ./build/src/commander
 
 For a per-user installation, run `meson install -C build`. Include `$HOME/.local/bin` in your desktop session’s PATH. Check the installed version with `commander --version`.
 
-GNOME users with Python 3, PyGObject and the GNOME Settings Daemon schemas can run `tools/gnome-shortcut.py` to make **Win+C** launch or focus the installed app. Use `--check` to check availability, `--build-dir build` for the checkout, or `--remove` to unregister the binding.
+GNOME users with Python 3, PyGObject and the GNOME Settings Daemon schemas can run `tools/gnome-shortcut.py` to make **Win+E** launch or focus the installed app. Use `--check` to check availability, `--build-dir build` for the checkout, or `--remove` to unregister the binding.
 
-If Win+C is saved but does nothing, check for a conflicting GNOME Shell extension shortcut. The helper checks standard keyboard settings and shortcuts stored in enabled extensions’ local schemas. Clear or change the conflicting shortcut in its own settings, then rerun the helper to register Win+C again.
+If you used the Win+C launcher in 1.1.0, rerun the helper to move the existing Commander shortcut to Win+E. The helper leaves other apps’ Copy and Paste shortcuts unchanged.
+
+If Win+E is saved but does nothing, check for a conflicting GNOME Shell extension shortcut. The helper checks standard keyboard settings and shortcuts stored in enabled extensions’ local schemas. Clear or change the conflicting shortcut in its own settings, then rerun the helper to register Win+E again.
 
 Install the relevant GVfs backends for SFTP, SMB and WebDAV. Authentication uses the desktop mount dialog. Media playback depends on GTK’s GStreamer backend and codecs. FFmpeg enables local video thumbnails.
 

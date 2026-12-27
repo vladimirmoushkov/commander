@@ -38,6 +38,11 @@ run 'tab'
 grep -q 'source=no/yes direction=Copy ←' "$tmp/log"
 run 'ctrl-l'
 grep -q 'editing=1' "$tmp/log"
+run 'ctrl-l tab'
+grep -q 'source=no/yes .*editing=0' "$tmp/log"
+grep -Fq "patha=$src " "$tmp/log"
+run 'ctrl-l tab tab'
+grep -q 'source=yes/no .*editing=0' "$tmp/log"
 touch "$src/.hidden"
 run 'ctrl-h ctrl-r'
 grep -q 'entries=2/0' "$tmp/log"

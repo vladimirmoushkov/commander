@@ -869,13 +869,20 @@ on_path_key (GtkEventControllerKey *controller, guint keyval,
   (void) controller;
   (void) keycode;
   (void) state;
-  if (keyval == GDK_KEY_Return || keyval == GDK_KEY_KP_Enter)
-    panel_commit_path_edit (self);
-  else if (keyval == GDK_KEY_Escape)
-    panel_leave_path_edit (self, TRUE);
-  else
+  if (keyval != GDK_KEY_Escape)
     return FALSE;
+  panel_leave_path_edit (self, TRUE);
   return TRUE;
+}
+
+static void
+on_path_icon (GtkEntry *entry, GtkEntryIconPosition position, FilePanel *self)
+{
+  (void) entry;
+  if (position == GTK_ENTRY_ICON_SECONDARY)
+    panel_commit_path_edit (self);
+  else
+    panel_leave_path_edit (self, TRUE);
 }
 
 static void
@@ -2684,6 +2691,13 @@ file_panel_constructed (GObject *object)
   gtk_widget_set_hexpand (self->path_entry, TRUE);
   gtk_editable_set_width_chars (GTK_EDITABLE (self->path_entry), 6);
   gtk_widget_set_tooltip_text (self->path_entry, "Enter to open, Escape to cancel");
+  GtkEntry *address = GTK_ENTRY (self->path_entry);
+  gtk_entry_set_icon_from_icon_name (address, GTK_ENTRY_ICON_PRIMARY, "window-close-symbolic");
+  gtk_entry_set_icon_tooltip_text (address, GTK_ENTRY_ICON_PRIMARY, "Cancel editing (Esc)");
+  gtk_entry_set_icon_from_icon_name (address, GTK_ENTRY_ICON_SECONDARY, "go-next-symbolic");
+  gtk_entry_set_icon_tooltip_text (address, GTK_ENTRY_ICON_SECONDARY, "Open folder (Enter)");
+  g_signal_connect (address, "icon-release", G_CALLBACK (on_path_icon), self);
+  g_signal_connect_swapped (address, "activate", G_CALLBACK (panel_commit_path_edit), self);
   gtk_widget_set_visible (self->path_entry, FALSE);
   GtkEventController *keys = gtk_event_controller_key_new ();
   g_signal_connect (keys, "key-pressed", G_CALLBACK (on_path_key), self);
@@ -3115,6 +3129,7 @@ panel_update_history_ui (FilePanel *self)
 static void
 panel_go_to (FilePanel *self, GFile *location, gboolean record)
 {
+  panel_leave_path_edit (self, FALSE);
   if (file_panel_is_results (self))
     {
       file_panel_new_tab (self, location);
@@ -4009,7 +4024,7 @@ file_panel_test_edit_path (FilePanel *self, const char *text,
   file_panel_edit_path (self);
   gtk_editable_set_text (GTK_EDITABLE (self->path_entry), text ? text : "");
   if (confirm)
-    panel_commit_path_edit (self);
+    g_signal_emit_by_name (self->path_entry, "activate");
   else
     panel_leave_path_edit (self, TRUE);
 }

@@ -7,7 +7,7 @@ Commander is a GNOME dual-pane file manager written in C (GNU11) with GTK 4, lib
 - Install Meson 1.0+, Ninja, `glib-compile-schemas`, and the development packages for GTK 4.22+, libadwaita 1.5+, `vte-2.91-gtk4` 0.60+, GtkSourceView 5.4+, PCRE2 (8-bit), libarchive, JSON-GLib 1.10+, Poppler GLib, libexif, libgit2 1.5+ and MD4C. Remote locations need the relevant GVfs backends for SFTP, SMB and WebDAV. GTK media playback needs GStreamer codecs. FFmpeg on PATH enables local video thumbnails and their integration test.
 - Run `meson setup build` once, then `meson compile -C build`.
 - Launch from the build tree with `GSETTINGS_SCHEMA_DIR="$PWD/build/data" ./build/src/commander`. Without an installed or explicitly selected schema, settings use in-memory defaults.
-- On GNOME, run `tools/gnome-shortcut.py --build-dir build` to register Win+C for this build or omit `--build-dir` to use the installed executable. The helper needs Python 3, PyGObject and the GNOME Settings Daemon schemas. Use `--check` to inspect conflicts or `--remove` to unregister. Keep this explicit and preserve unrelated bindings.
+- On GNOME, run `tools/gnome-shortcut.py --build-dir build` to register Win+E for this build or omit `--build-dir` to use the installed executable. The helper needs Python 3, PyGObject and the GNOME Settings Daemon schemas. Use `--check` to inspect conflicts or `--remove` to unregister. Keep this explicit and preserve unrelated bindings.
 - Pass `--config-file /path/to/commander.ini` to use a separate trusted local profile. Launching the same profile again focuses its window. Profiles can store paths, history and executable command templates. Share the export from Settings → General when transferring appearance, layout and file preferences.
 
 ## Code map

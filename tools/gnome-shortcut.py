@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install or remove Commander's Win+C shortcut for the current GNOME user."""
+"""Install or remove Commander's Win+E shortcut for the current GNOME user."""
 import argparse
 from pathlib import Path
 import shlex
@@ -13,12 +13,12 @@ CUSTOM = MEDIA + ".custom-keybinding"
 KEY = "custom-keybindings"
 PATH = "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/commander/"
 TITLE = "Launch or focus Commander"
-BINDING = "<Super>c"
+BINDING = "<Super>e"
 
 
 def uses_shortcut(value):
     if isinstance(value, str):
-        return value.casefold() in ("<super>c", "<mod4>c", "super+c")
+        return value.casefold() in (BINDING.casefold(), "<mod4>e", "super+e")
     if isinstance(value, dict):
         return any(uses_shortcut(v) for v in value.values())
     if isinstance(value, (tuple, list)):
@@ -58,7 +58,7 @@ def check_extensions(source):
                     if extension.get_key(key).get_value_type().dup_string() != "as":
                         continue
                     if uses_shortcut(settings.get_strv(key)):
-                        raise ValueError(f"Win+C is already assigned to {uuid} ({key}). "
+                        raise ValueError(f"Win+E is already assigned to {uuid} ({key}). "
                                          "Change that binding before registering Commander.")
             break
 
@@ -67,7 +67,7 @@ def check_other_bindings(source, paths):
     check_extensions(source)
     for path in paths:
         if path != PATH and uses_shortcut(Gio.Settings.new_with_path(CUSTOM, path).get_string("binding")):
-            raise ValueError(f"Win+C is already assigned at {path}")
+            raise ValueError(f"Win+E is already assigned at {path}")
     for name in (MEDIA, "org.gnome.desktop.wm.keybindings", "org.gnome.mutter.keybindings",
                  "org.gnome.mutter.wayland.keybindings", "org.gnome.shell.keybindings"):
         schema = source.lookup(name, True)
@@ -75,7 +75,7 @@ def check_other_bindings(source, paths):
             settings = Gio.Settings.new(name)
             for key in schema.list_keys():
                 if uses_shortcut(settings.get_value(key).unpack()):
-                    raise ValueError(f"Win+C is already assigned to {name} {key}")
+                    raise ValueError(f"Win+E is already assigned to {name} {key}")
     portal = "org.gnome.settings-daemon.global-shortcuts"
     if source.lookup(portal, True) and source.lookup(portal + ".application", True):
         for app in Gio.Settings.new(portal).get_strv("applications"):
@@ -84,7 +84,7 @@ def check_other_bindings(source, paths):
             path = f"/org/gnome/settings-daemon/global-shortcuts/{app}/"
             settings = Gio.Settings.new_with_path(portal + ".application", path)
             if uses_shortcut(settings.get_value("shortcuts").unpack()):
-                raise ValueError(f"Win+C is already assigned to {app}")
+                raise ValueError(f"Win+E is already assigned to {app}")
 
 
 def launcher(build):
@@ -126,7 +126,7 @@ def configure(args):
     check_other_bindings(source, paths)
     command = launcher(args.build_dir)
     if args.check:
-        print("Win+C", "configured" if PATH in paths and shortcut.get_string("binding") == BINDING
+        print("Win+E", "configured" if PATH in paths and shortcut.get_string("binding") == BINDING
               and shortcut.get_string("command") == command else "available for", command)
         return
     # A previous grab may have failed even when the setting was saved.
@@ -143,7 +143,7 @@ def configure(args):
     if PATH not in paths and not media.set_strv(KEY, paths + [PATH]):
         raise ValueError("Unable to register the GNOME shortcut")
     Gio.Settings.sync()
-    print("Win+C launches or focuses Commander using", command)
+    print("Win+E launches or focuses Commander using", command)
 
 
 if __name__ == "__main__":

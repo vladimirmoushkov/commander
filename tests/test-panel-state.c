@@ -18,6 +18,55 @@ wait_for_count (FilePanel *panel, guint count)
 }
 
 static void
+test_path_edit (void)
+{
+  g_autofree char *dir = g_dir_make_tmp ("commander-address.XXXXXX", NULL);
+  g_autoptr(GFile) folder = g_file_new_for_path (dir);
+  g_autoptr(GFile) sub = g_file_get_child (folder, "folder");
+  g_assert_true (g_file_make_directory (sub, NULL, NULL));
+  g_autoptr(DirectoryModel) model = directory_model_new ();
+  FilePanel *panel = file_panel_new (model);
+  g_autoptr(GtkWidget) terminal = g_object_ref_sink (file_panel_get_terminal_area (panel));
+  GtkWindow *window = GTK_WINDOW (gtk_window_new ());
+  gtk_window_set_child (window, GTK_WIDGET (panel));
+  gtk_window_present (window);
+  file_panel_navigate (panel, folder);
+  wait_for_count (panel, 1);
+  GtkSelectionModel *selection = file_panel_get_selection (panel);
+  gtk_selection_model_select_item (selection, 1, TRUE);
+
+  file_panel_edit_path (panel);
+  GtkWidget *entry = gtk_widget_get_ancestor (gtk_window_get_focus (window), GTK_TYPE_ENTRY);
+  g_assert_nonnull (entry);
+  gtk_editable_set_text (GTK_EDITABLE (entry), "folder");
+  g_signal_emit_by_name (entry, "icon-release", GTK_ENTRY_ICON_PRIMARY);
+  g_assert_false (file_panel_path_editing (panel));
+  g_assert_true (g_file_equal (file_panel_get_location (panel), folder));
+  g_assert_true (gtk_selection_model_is_selected (selection, 1));
+
+  file_panel_edit_path (panel);
+  g_assert_cmpstr (gtk_editable_get_text (GTK_EDITABLE (entry)), ==, dir);
+  gtk_editable_set_text (GTK_EDITABLE (entry), "folder");
+  gtk_widget_grab_focus (file_panel_get_view (panel));
+  g_assert_false (file_panel_path_editing (panel));
+  g_assert_true (g_file_equal (file_panel_get_location (panel), folder));
+
+  file_panel_edit_path (panel);
+  gtk_editable_set_text (GTK_EDITABLE (entry), "folder");
+  g_signal_emit_by_name (entry, "icon-release", GTK_ENTRY_ICON_SECONDARY);
+  g_assert_false (file_panel_path_editing (panel));
+  g_assert_true (g_file_equal (file_panel_get_location (panel), sub));
+  file_panel_edit_path (panel);
+  file_panel_history_back (panel);
+  g_assert_false (file_panel_path_editing (panel));
+  g_assert_true (g_file_equal (file_panel_get_location (panel), folder));
+
+  gtk_window_destroy (window);
+  g_assert_true (g_file_delete (sub, NULL, NULL));
+  g_assert_true (g_file_delete (folder, NULL, NULL));
+}
+
+static void
 test_reorder (void)
 {
   g_autofree char *dir = g_dir_make_tmp ("commander-panel-order.XXXXXX", NULL);
@@ -171,6 +220,7 @@ main (int argc, char **argv)
   g_test_init (&argc, &argv, NULL);
   adw_init ();
   commander_config_init ();
+  g_test_add_func ("/panel/path-edit", test_path_edit);
   g_test_add_func ("/panel/reorder", test_reorder);
   g_test_add_func ("/panel/state-and-views", test_panel_state);
   return g_test_run ();
