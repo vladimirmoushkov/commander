@@ -4,6 +4,15 @@
 
 G_BEGIN_DECLS
 
+typedef struct _FilePanel FilePanel;
+
+void commander_window_open_archive (FilePanel *panel, GFile *file);
+void commander_window_folder_terminal (FilePanel *panel, GFile *folder);
+void commander_window_open_folder (FilePanel *panel, GFile *folder);
+
+/* Activate @panel and select @file in its containing directory. */
+void commander_window_reveal (FilePanel *panel, GFile *file);
+
 #define COMMANDER_TYPE_WINDOW (commander_window_get_type ())
 
 G_DECLARE_FINAL_TYPE (CommanderWindow, commander_window, COMMANDER, WINDOW,

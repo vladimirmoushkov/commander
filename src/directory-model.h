@@ -29,6 +29,10 @@ G_DECLARE_FINAL_TYPE (DirEntry, dir_entry, DIR, ENTRY, GObject)
 DirEntry *dir_entry_new (GFile *file, GFileInfo *info);
 GFile *dir_entry_get_file (DirEntry *self);
 GFileInfo *dir_entry_get_info (DirEntry *self);
+/* UTF-8 name shown in the listing (borrowed). */
+const char *dir_entry_get_display_name (DirEntry *self);
+/* Borrowed result context (group and containing folder), NULL otherwise. */
+const char *dir_entry_get_context (DirEntry *self);
 
 /* The synthetic ".." row shown at the top of every non-root listing.
  * It navigates up when activated but is never a target for file
@@ -43,25 +47,24 @@ DirectoryModel *directory_model_new (void);
 /* Sets the directory the model watches; the listing reloads
  * asynchronously and keeps watching for changes. */
 void directory_model_set_location (DirectoryModel *self, GFile *location);
+/* Load a snapshot of search hits. The model references the immutable
+ * GFile array and optional parallel group IDs while the tab is active. */
+void directory_model_set_results (DirectoryModel *self, GFile *root,
+                                  GPtrArray *files, GArray *groups);
+/* Returns the current location (borrowed). */
 GFile *directory_model_get_location (DirectoryModel *self);
 
 /* Returns the selection model used by the panel's GtkColumnView. */
 GtkSelectionModel *directory_model_get_selection (DirectoryModel *self);
 
-/* Wraps the entry store in a GtkSortListModel driven by @sorter
- * (typically the one from gtk_column_view_get_sorter()) and repoints
- * the selection model at it, so clicking column headers sorts the
- * listing. Call once per model, before the listing is shown. */
+/* Keep the selection and sorted listing stable, with @sorter ordering
+ * the entries inside each group. */
 void directory_model_attach_sorter (DirectoryModel *self, GtkSorter *sorter);
 
 /* The sorter currently driving the listing (borrowed). */
 GtkSorter *directory_model_get_sorter (DirectoryModel *self);
 
-/* Sorts the listing by @field; @ascending FALSE inverts the whole
- * order, the ".." row and the directory-first grouping included.
- * Swaps a fresh sorter into the EXISTING GtkSortListModel — the
- * selection's model chain is never rebuilt (see the desync note on
- * directory_model_attach_sorter()). */
+/* Both directions keep the parent first and directories above files. */
 void directory_model_set_sort_field (DirectoryModel *self,
                                      DirectorySortField field,
                                      gboolean ascending);
@@ -76,6 +79,8 @@ guint directory_model_get_n_entries (DirectoryModel *self);
 
 /* Last error message from loading the directory, or NULL. */
 const char *directory_model_get_error_message (DirectoryModel *self);
+/* True only if the most recent load failed because the folder was absent. */
+gboolean directory_model_location_missing (DirectoryModel *self);
 
 /* Refresh now if the directory changed on disk (used by the timer
  * and by panel focus changes). */
@@ -88,7 +93,8 @@ void directory_model_reload (DirectoryModel *self);
 void directory_model_set_show_hidden (DirectoryModel *self, gboolean show_hidden);
 
 /* Sets the name filter: entries whose file name contains @text
- * (case-insensitive substring) stay visible; NULL or "" clears it.
+ * (case-insensitive substring) stay visible; "tag:" searches color and
+ * label instead. NULL or "" clears it.
  * The synthetic ".." row is always kept. Selection positions become
  * invalid while filtering — callers should drop the selection. */
 void directory_model_set_filter (DirectoryModel *self, const char *text);

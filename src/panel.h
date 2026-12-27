@@ -13,13 +13,58 @@ FilePanel *file_panel_new (DirectoryModel *model);
 
 DirectoryModel *file_panel_get_model (FilePanel *self);
 GtkWidget *file_panel_get_view (FilePanel *self);
+/* Adopt a newly created grid, or NULL to show the original details view. */
+void file_panel_set_view (FilePanel *self, GtkWidget *view);
+void file_panel_setup_grid_cell (FilePanel *self, GtkListItem *item, GtkWidget *cell);
+void file_panel_scroll_to (FilePanel *self, guint index, GtkListScrollFlags flags);
 
 /* Navigates the panel to @location. */
 void file_panel_navigate (FilePanel *self, GFile *location);
 GFile *file_panel_get_location (FilePanel *self);
+/* Show the parent folder and select @file (borrowed) when loaded. */
+void file_panel_reveal (FilePanel *self, GFile *file);
+
+/* Folder tabs share the panel's view. @location is borrowed, NULL opens
+ * the current folder. Closing the last tab is a no-op. Index is zero-based. */
+void file_panel_new_tab (FilePanel *self, GFile *location);
+/* Results tabs snapshot borrowed paths, retaining the search root for
+ * navigation only. Optional groups are parallel, 1-based guint IDs. */
+void file_panel_open_results (FilePanel *self, const char *title, GFile *root,
+                              GPtrArray *files);
+void file_panel_open_grouped_results (FilePanel *self, const char *title, GFile *root,
+                                      GPtrArray *files, GArray *groups);
+gboolean file_panel_is_results (FilePanel *self);
+void file_panel_reveal_result (FilePanel *self);
+void file_panel_close_tab (FilePanel *self);
+void file_panel_cycle_tab (FilePanel *self, int delta);
+guint file_panel_tab_count (FilePanel *self);
+guint file_panel_tab_index (FilePanel *self);
+void file_panel_reopen_tab (FilePanel *self);
+void file_panel_toggle_pin (FilePanel *self);
+void file_panel_toggle_lock (FilePanel *self);
+void file_panel_rename_tab (FilePanel *self);
+void file_panel_move_tab (FilePanel *self, FilePanel *target);
+gboolean file_panel_tab_pinned (FilePanel *self);
+gboolean file_panel_tab_locked (FilePanel *self);
+
+/* Active index and ordered tabs (URI, name, sort, ascending, pinned,
+ * locked, filter text, filter visible). Snapshot returns a full reference
+ * or NULL if a location cannot be saved. Both readers borrow @state. */
+#define FILE_PANEL_STATE_TYPE "(ua(ssubbbsb))"
+GVariant *file_panel_snapshot (FilePanel *self);
+gboolean file_panel_state_valid (GVariant *state);
+gboolean file_panel_restore (FilePanel *self, GVariant *state);
 
 /* Gives the panel keyboard focus and refreshes its listing. */
 void file_panel_focus (FilePanel *self);
+
+/* Update source/destination styling and adapt controls to the allocation. */
+void file_panel_set_active (FilePanel *self, gboolean active);
+void file_panel_update_layout (FilePanel *self);
+void file_panel_update_shortcuts (FilePanel *self);
+
+/* Open the full, editable address, including remote URIs (Ctrl+L). */
+void file_panel_edit_path (FilePanel *self);
 
 void file_panel_select_all (FilePanel *self);
 void file_panel_unselect_all (FilePanel *self);
@@ -89,7 +134,7 @@ void file_panel_set_filter_text (FilePanel *self, const char *text);
 guint file_panel_filter_count (FilePanel *self);
 gboolean file_panel_filter_active (FilePanel *self);
 
-/* Back/forward navigation history (per panel, capped). The window
+/* Back/forward navigation history (per tab, capped). The window
  * wires Alt+Left / Alt+Right to these; the path bar has matching ‹ ›
  * buttons that are hidden in compact mode. */
 void file_panel_history_back (FilePanel *self);
@@ -113,17 +158,10 @@ gboolean file_panel_sort_ascending (FilePanel *self);
  * controller, so the headless test hooks can drive it directly. */
 void file_panel_simulate_type (FilePanel *self, guint keyval);
 
-/* TRUE while the panel's address is in edit mode (the breadcrumb
- * segments are inline GtkEntries; pencil toggle / label click / test
- * hook); FALSE while it shows the path label. The window-level key
- * guards consult this so they never steal text keys from the strip. */
+/* Keep window shortcuts from intercepting address-entry keystrokes. */
 gboolean file_panel_path_editing (FilePanel *self);
 
-/* Test hook: run the real address-edit flow — open the segment
- * entries, split @text into path components across them, then commit
- * with Enter (confirm=TRUE; navigates through the regular path) or
- * cancel with Escape (confirm=FALSE; reverts to the buttons, path
- * unchanged). */
+/* Test hook: edit the address, then commit with Enter or cancel. */
 void file_panel_test_edit_path (FilePanel *self, const char *text,
                                 gboolean confirm);
 
@@ -132,9 +170,9 @@ void file_panel_test_edit_path (FilePanel *self, const char *text,
  * on the same panel. */
 const char *file_panel_debug_state (FilePanel *self);
 
-/* Clipboard interchange (Ctrl+C / Ctrl+V): copy the selection to the
- * clipboard as a text/uri-list, or paste such a list into this
- * panel's directory. */
+/* Clipboard interchange. Cut marks the provider for a single move on
+ * paste in Commander. Other file lists are always copied. */
+void file_panel_cut_selection (FilePanel *self);
 void file_panel_copy_selection (FilePanel *self);
 void file_panel_paste_from_clipboard (FilePanel *self);
 

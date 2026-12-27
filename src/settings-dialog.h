@@ -7,7 +7,7 @@ G_BEGIN_DECLS
 #define COMMANDER_TYPE_SETTINGS_DIALOG (settings_dialog_get_type ())
 
 G_DECLARE_FINAL_TYPE (SettingsDialog, settings_dialog, COMMANDER,
-                      SETTINGS_DIALOG, AdwDialog)
+                      SETTINGS_DIALOG, AdwPreferencesDialog)
 
 /* Opens the settings dialog (the window wires this to F9) and returns
  * it (transfer full — the window keeps it until "closed"). Writes the

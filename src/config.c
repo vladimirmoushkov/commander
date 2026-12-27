@@ -1,9 +1,80 @@
+#define G_SETTINGS_ENABLE_BACKEND
+#include <gio/gsettingsbackend.h>
 #include "config.h"
+#include "preferences-file.h"
 
 #define SCHEMA_ID "moushkov.vladimir.commander"
 
 static GSettings *settings;
 static gboolean using_fallback;
+static GSettingsBackend *portable_backend;
+static char *portable_path;
+
+const char *
+commander_config_path (void)
+{
+  return portable_path;
+}
+
+/* Explicit command-line profiles are trusted just like the user's normal
+ * configuration. Never automatically open a profile from a browsed folder. */
+gboolean
+commander_config_portable (const char *path, GError **error)
+{
+  g_return_val_if_fail (!settings && !using_fallback && !portable_backend, FALSE);
+  g_autoptr(GFile) file = g_file_new_for_path (path);
+  g_autoptr(GError) local = NULL;
+  g_autoptr(GFileInfo) info = g_file_query_info (file,
+    "standard::type,standard::size,access::can-write", G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+    NULL, &local);
+  if (!info)
+    {
+      if (!g_error_matches (local, G_IO_ERROR, G_IO_ERROR_NOT_FOUND))
+        {
+          g_propagate_error (error, g_steal_pointer (&local));
+          return FALSE;
+        }
+      g_autoptr(GFileOutputStream) stream = g_file_create (file, G_FILE_CREATE_PRIVATE, NULL, error);
+      if (!stream || !g_output_stream_close (G_OUTPUT_STREAM (stream), NULL, error))
+        return FALSE;
+    }
+  else
+    {
+      if (g_file_info_get_file_type (info) != G_FILE_TYPE_REGULAR ||
+          !g_file_info_get_attribute_boolean (info, G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE) ||
+          g_file_info_get_size (info) > 16 * 1024 * 1024)
+        {
+          g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+                               "Choose a writable regular profile file up to 16 MiB");
+          return FALSE;
+        }
+      if (g_file_info_get_size (info))
+        {
+          g_autoptr(GKeyFile) keyfile = g_key_file_new ();
+          if (!g_key_file_load_from_file (keyfile, path, G_KEY_FILE_NONE, error))
+            return FALSE;
+          gsize count;
+          g_auto(GStrv) groups = g_key_file_get_groups (keyfile, &count);
+          if (count != 1 || !g_str_equal (groups[0], PREFERENCES_GROUP))
+            {
+              g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_DATA,
+                                   "This file is not a Commander profile");
+              return FALSE;
+            }
+        }
+    }
+  portable_path = g_canonicalize_filename (path, NULL);
+  portable_backend = g_keyfile_settings_backend_new (portable_path, "/moushkov/vladimir/commander/",
+                                                      PREFERENCES_GROUP);
+  commander_config_init ();
+  if (!settings || !g_settings_is_writable (settings, "show-hidden"))
+    {
+      g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_FAILED,
+                           "Cannot save settings. Check the schema and profile directory.");
+      return FALSE;
+    }
+  return TRUE;
+}
 
 /* The looked-up schema, kept for g_settings_schema_has_key() checks:
    a stale compiled schema (build tree, not recompiled) must not make
@@ -16,8 +87,7 @@ static GSettingsSchema *schema;
 static gboolean fb_show_hidden;
 static gboolean fb_confirm_delete = TRUE;
 static gboolean fb_confirm_overwrite = TRUE;
-static gboolean fb_pane_maximized = TRUE;   /* N2: bottom pans full by
-                                             * default until toggled */
+static gboolean fb_pane_maximized;
 static char *fb_last_dir_a;   /* owned; NULL until set */
 static char *fb_last_dir_b;
 
@@ -54,7 +124,13 @@ commander_config_init (void)
      the lookup above is kept in the file-scope @schema for the
      has_key() checks, and never released (the process lives with the
      schema). */
-  settings = g_settings_new (SCHEMA_ID);
+  settings = commander_config_new_settings ();
+}
+
+GSettings *
+commander_config_new_settings (void)
+{
+  return g_settings_new_full (schema, portable_backend, NULL);
 }
 
 GSettings *
@@ -62,6 +138,13 @@ commander_config_get_settings (void)
 {
   commander_config_init ();
   return settings;
+}
+
+GSettings *
+commander_config_settings_for (const char *key)
+{
+  commander_config_init ();
+  return key_exists (key) ? settings : NULL;
 }
 
 gboolean
@@ -119,7 +202,7 @@ commander_config_set_confirm_overwrite (gboolean value)
  * Same schema-or-fallback pattern, with the key_exists() guard: a
  * stale compiled schema (installed before this key existed) must not
  * produce "No such key" criticals — it falls back to the in-memory
- * value instead (default: maximized). */
+ * value instead (default: split view). */
 
 gboolean
 commander_config_get_pane_maximized (void)

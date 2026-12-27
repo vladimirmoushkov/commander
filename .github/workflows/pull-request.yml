@@ -1,0 +1,46 @@
+name: Pull request checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Build and test on Arch Linux
+        run: |
+          docker run --init --rm --interactive \
+            --mount "type=bind,source=$GITHUB_WORKSPACE,target=/source,readonly" \
+            archlinux:base-devel bash -euo pipefail -s <<'ARCH'
+          pacman -Syu --noconfirm --needed \
+            dbus desktop-file-utils gnome-settings-daemon python-gobject git gtk4 gtksourceview5 gvfs gvfs-dnssd \
+            libarchive libexif libgit2 ffmpeg gst-plugins-good gst-libav pcre2 json-glib poppler-glib md4c libadwaita mesa meson mutter ninja ttf-dejavu vte4 xorg-server-xvfb xorg-xauth
+          useradd --create-home commander-ci
+          install -d -o commander-ci -g commander-ci -m 0700 /home/commander-ci/runtime
+          dbus-uuidgen --ensure
+
+          runuser -u commander-ci -- env HOME=/home/commander-ci \
+            XDG_RUNTIME_DIR=/home/commander-ci/runtime LIBGL_ALWAYS_SOFTWARE=1 \
+            bash -euo pipefail -s <<'TESTS'
+          mkdir "$HOME/project"
+          cd "$HOME/project"
+          cp -R /source/meson.build /source/data /source/src /source/tests /source/tools .
+          meson setup build
+          meson compile -C build
+          glib-compile-schemas --strict --dry-run data
+          desktop-file-validate data/moushkov.vladimir.commander.desktop
+          meson test -C build --num-processes 1 --print-errorlogs \
+            headless-regression state-regression wayland-smoke webdav-smoke conflicts queue history \
+            tabs bookmarks search productivity sync archives previews comparison appearance custom-commands shortcuts \
+            file-actions places advanced-tabs layout panel-state workspaces transfer-center transfer-safety conflict-preview transfer-queue smart-conflicts \
+            search-plus search-engine result-tabs rich-previews discovery thumbnails git-tags connections disk-tools preferences-file profiles gnome-shortcut
+          TESTS
+          ARCH

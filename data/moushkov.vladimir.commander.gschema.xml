@@ -2,6 +2,106 @@
 <schemalist>
   <schema id="moushkov.vladimir.commander"
           path="/moushkov/vladimir/commander/">
+    <key name="double-click-open" type="b">
+      <default>false</default>
+      <summary>Double-click uses the same action as Enter</summary>
+    </key>
+    <key name="column-widths" type="ai">
+      <default>[-1,90,158,120]</default>
+      <summary>Preferred file column widths</summary>
+    </key>
+    <key name="visible-columns" type="ab">
+      <default>[true,true,true,true]</default>
+      <summary>Visible file columns</summary>
+    </key>
+    <key name="list-scale" type="s">
+      <choices><choice value="small"/><choice value="normal"/><choice value="large"/></choices>
+      <default>'normal'</default>
+      <summary>File text and icon size</summary>
+    </key>
+    <key name="restore-session" type="b">
+      <default>true</default>
+      <summary>Restore folder tabs and panel layout at startup</summary>
+    </key>
+    <key name="last-session" type="a{sv}">
+      <default>{}</default>
+      <summary>Last folder tabs and panel layout</summary>
+    </key>
+    <key name="workspaces" type="a{sv}">
+      <default>{}</default>
+      <summary>Named workspaces with saved folder tabs and layout</summary>
+    </key>
+    <key name="toolbar-items" type="as">
+      <default>['new-file','mkdir','refresh','copy-path','properties','swap-panels','same-folder','link-panels','workspaces']</default>
+      <summary>Commands shown in the optional toolbar</summary>
+    </key>
+    <key name="bookmarks" type="a(ss)">
+      <default>[]</default>
+      <summary>Bookmarked folder URIs and display names</summary>
+    </key>
+    <key name="git-status" type="b">
+      <default>false</default>
+      <summary>Show Git status in local repositories</summary>
+    </key>
+    <key name="file-tags" type="a{ss}">
+      <default>{}</default>
+      <summary>Color tags by file URI</summary>
+    </key>
+    <key name="remote-connections" type="aas">
+      <default>[]</default>
+      <summary>Saved remote locations without passwords</summary>
+    </key>
+    <key name="sync-profiles" type="aas">
+      <default>[]</default>
+      <summary>Folder pairs and comparison preferences</summary>
+    </key>
+    <key name="auto-preview" type="b">
+      <default>false</default>
+      <summary>Preview the selected file without leaving the file list</summary>
+    </key>
+    <key name="remember-searches" type="b">
+      <default>false</default>
+      <summary>Keep recent search criteria across sessions</summary>
+    </key>
+    <key name="search-history" type="aas">
+      <default>[]</default>
+      <summary>Recently used search criteria</summary>
+    </key>
+    <key name="saved-searches" type="aas">
+      <default>[]</default>
+      <summary>Saved file search criteria</summary>
+    </key>
+    <key name="color-scheme" type="s">
+      <choices>
+        <choice value="system"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>'system'</default>
+      <summary>Application color scheme</summary>
+    </key>
+    <key name="row-density" type="s">
+      <choices>
+        <choice value="compact"/>
+        <choice value="default"/>
+        <choice value="comfortable"/>
+      </choices>
+      <default>'default'</default>
+      <summary>Spacing of file rows in both panels</summary>
+    </key>
+    <key name="custom-commands" type="a(sss)">
+      <default>[]</default>
+      <summary>Saved command IDs, names and argument templates</summary>
+    </key>
+    <key name="panel-shortcuts" type="a{ss}">
+      <default>{}</default>
+      <summary>File panel shortcut overrides by command ID</summary>
+      <description>An empty accelerator disables the primary shortcut for this command.</description>
+    </key>
+    <key name="shortcut-aliases" type="a{ss}">
+      <default>{}</default>
+      <summary>Additional keyboard shortcuts for file panel commands</summary>
+    </key>
     <key name="show-hidden" type="b">
       <default>false</default>
       <summary>Show hidden files</summary>
@@ -12,15 +112,33 @@
       <summary>Confirm deletion</summary>
       <description>Whether deleting entries asks for confirmation before they are moved to the trash.</description>
     </key>
+    <key name="verify-copies" type="b">
+      <default>false</default>
+      <summary>Compare the contents of staged copies with their sources before publication</summary>
+    </key>
     <key name="confirm-overwrite" type="b">
       <default>true</default>
       <summary>Confirm overwriting</summary>
       <description>Whether copying or moving asks for confirmation when a file with the same name already exists at the destination.</description>
     </key>
+    <key name="preview-split" type="i">
+      <range min="10" max="90"/>
+      <default>65</default>
+      <summary>Percentage of the vertical split above a preview</summary>
+    </key>
+    <key name="editor-split" type="i">
+      <range min="10" max="90"/>
+      <default>55</default>
+      <summary>Percentage of the vertical split above the editor</summary>
+    </key>
+    <key name="editor-maximized" type="b">
+      <default>false</default>
+      <summary>Open the editor maximized</summary>
+    </key>
     <key name="pane-maximized" type="b">
-      <default>true</default>
+      <default>false</default>
       <summary>Bottom panes maximized</summary>
-      <description>Whether the viewer, terminal dock and help pane open in the maximized (full-screen) bottom state. The bottom area's maximize toggle persists the user's choice here.</description>
+      <description>Whether the viewer and help pane open maximized. The bottom area's maximize toggle saves the preference here.</description>
     </key>
     <key name="last-dir-a" type="s">
       <default>''</default>

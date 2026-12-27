@@ -2,7 +2,7 @@
 Type=Application
 Name=Commander
 Comment=Dual-pane file manager with a classic console-style interface
-Keywords=files;file;manager;dual;pane;commander;nc;console;
+Keywords=files;file;manager;dual;pane;nc;console;
 Exec=commander
 Icon=moushkov.vladimir.commander
 Terminal=false

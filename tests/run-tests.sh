@@ -14,17 +14,9 @@
 set -u
 
 BIN="${1:-$(dirname "$0")/../build/src/commander}"
-ROOT="/tmp/commander-test"
-LOGDIR="/tmp/commander-test-logs"
 # Compiled GSettings schema for the persistence cases (the app falls
 # back to in-memory defaults without it).
-SCHEMA_DIR="$(cd "$(dirname "$0")/.." && pwd)/build/data"
-rm -rf "$LOGDIR"; mkdir -p "$LOGDIR"
-# /tmp leftovers from previously killed/interrupted runs (the mktemp
-# dirs below only get removed on the happy path, and a full tmpfs then
-# breaks every later case with ENOSPC).
-rm -rf /tmp/commander-big-dst.* /tmp/commander-cancel.* 2>/dev/null
-LOG="$LOGDIR/last.log"
+SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:-$(dirname "$BIN")/../data}"
 PASS=0
 FAIL=0
 
@@ -35,6 +27,33 @@ fi
 for tool in xvfb-run dbus-run-session; do
   command -v "$tool" >/dev/null || { echo "missing tool: $tool"; exit 2; }
 done
+XVFB_DISPLAY=-a
+if xvfb-run --help | grep -q -- '--auto-display'; then
+  XVFB_DISPLAY=-d
+fi
+if [ ! -r "$SCHEMA_DIR/gschemas.compiled" ]; then
+  echo "compiled settings schema not found in $SCHEMA_DIR"
+  exit 2
+fi
+
+RUN_DIR=$(mktemp -d /tmp/commander-tests.XXXXXXXX) || exit 2
+ROOT="$RUN_DIR/fixtures"
+LOGDIR="$RUN_DIR/logs"
+CROSS=""
+mkdir -p "$LOGDIR" "$RUN_DIR/runtime"
+cleanup () {
+  local status=$?
+  rm -rf -- "$ROOT"
+  if [ -n "$CROSS" ]; then rm -rf -- "$CROSS"; fi
+  if [ "$status" -eq 0 ]; then
+    rm -rf -- "$RUN_DIR"
+  else
+    echo "Logs kept in $LOGDIR"
+  fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 make_sandbox () {
   rm -rf "$ROOT"
@@ -56,18 +75,27 @@ run_case () {
   LOG="$LOGDIR/case-$(printf %02d $CASE_N).log"
   echo "== case $CASE_N: keys='$keys' $* ==" >> "$LOGDIR/cases.txt"
   env HOME="$ROOT/home" \
+    XDG_CONFIG_HOME="$ROOT/home/.config" XDG_DATA_HOME="$ROOT/home/.local/share" \
+    XDG_CACHE_HOME="$ROOT/home/.cache" XDG_STATE_HOME="$ROOT/home/.local/state" \
+    XDG_RUNTIME_DIR="$RUN_DIR/runtime" GTK_A11Y=none \
     GDK_BACKEND=x11 WAYLAND_DISPLAY= \
-    GSK_RENDERER=cairo NO_AT_BRIDGE=1 ASAN_OPTIONS=detect_leaks=0 \
+    GSK_RENDERER=cairo ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0}" \
     COMMANDER_TEST_LOG=1 COMMANDER_TEST_DEBUG=1 \
     COMMANDER_TEST_SRC="$ROOT/src" \
     COMMANDER_TEST_DST="$ROOT/dst" \
+    COMMANDER_TEST_WAIT=1 \
     COMMANDER_TEST_KEY="$keys" "$@" \
-    timeout 40 xvfb-run -a dbus-run-session -- "$BIN" \
-    > "$LOG" 2>/dev/null
+    timeout 40 xvfb-run "$XVFB_DISPLAY" -w 0 -e "$LOG.xvfb" dbus-run-session -- \
+    env G_DEBUG="${G_DEBUG:+$G_DEBUG,}fatal-criticals" "$BIN" \
+    > "$LOG" 2>&1
   local rc=$?
   echo "   app rc=$rc" >> "$LOGDIR/cases.txt"
   { echo "== fs after case $CASE_N"; find "$ROOT" -not -path "*/home/*"; } \
-    >> "$LOGDIR/case-$(printf %02d $CASE_N).log" 2>/dev/null
+    >> "$LOG" 2>/dev/null
+  if [ "$rc" -ne 0 ]; then
+    echo "  FAIL: app exited with status $rc (case $CASE_N)"
+    FAIL=$((FAIL + 1))
+  fi
   return $rc
 }
 
@@ -81,8 +109,7 @@ check () {
 }
 
 state_has () { grep -q "TEST-STATE:.*$1" "$LOG"; }
-dialog_has () { grep -q "TEST-DIALOG:.*$1" "$LOG"; }
-tree_of () { (cd "$1" && find . | sort); }
+dialog_has () { grep -qi "TEST-DIALOG:.*$1" "$LOG"; }
 
 # ---------------------------------------------------------------------
 echo "== F1 Help =="
@@ -125,6 +152,11 @@ check "binary file refused with a message" dialog_has "binary"
 run_case "F3" COMMANDER_TEST_PICK="$ROOT/src/big.bin"
 check "oversized file refused with a message" dialog_has "too large"
 
+mkfifo "$ROOT/src/input.txt"
+run_case "F3" COMMANDER_TEST_PICK="$ROOT/src/input.txt"
+check "named pipe is rejected without opening the viewer" \
+  grep -Eqi 'TEST-DIALOG:.*choose a regular file' "$LOG"
+
 echo "== F4 Edit =="
 make_sandbox
 run_case "F4" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
@@ -140,10 +172,15 @@ check "read-only viewer asks; Cancel keeps it open" state_has "viewer=open"
 
 echo "== F5 Copy =="
 make_sandbox
+chmod 700 "$ROOT/src/proj"
+chmod 500 "$ROOT/src/proj/docs"
 run_case "F5"
 check "full tree copied, source untouched" \
-  bash -c "diff <(tree_of '$ROOT/src') <(tree_of '$ROOT/dst') | grep -q 'big.bin\|blob.bin' || true; \
-           diff <(tree_of '$ROOT/src') <(tree_of '$ROOT/dst')"
+  diff -r --no-dereference "$ROOT/src" "$ROOT/dst"
+check "recursive copy preserves the private and read-only folder modes" \
+  test "$(stat -c %a "$ROOT/dst/proj" "$ROOT/dst/proj/docs" 2>/dev/null)" = $'700\n500'
+chmod u+w "$ROOT/src/proj/docs"
+if [ -d "$ROOT/dst/proj/docs" ]; then chmod u+w "$ROOT/dst/proj/docs"; fi
 
 make_sandbox
 mkdir -p "$ROOT/dst/proj/src"
@@ -154,30 +191,150 @@ check "overwrite declined: destination keeps its copy" \
 
 make_sandbox
 mkdir -p "$ROOT/dst/proj/src"
+chmod 700 "$ROOT/dst/proj" "$ROOT/dst/proj/src"
+chmod 500 "$ROOT/src/proj/docs"
 echo dest > "$ROOT/dst/proj/src/a.txt"
 run_case "F5" COMMANDER_TEST_CONFIRM=yes
 check "overwrite confirmed: destination gets the source" \
   bash -c "[ \"\$(cat '$ROOT/dst/proj/src/a.txt')\" = alpha ]"
+check "merge retains existing directory modes and preserves new read-only modes" \
+  test "$(stat -c %a "$ROOT/dst/proj" "$ROOT/dst/proj/src" "$ROOT/dst/proj/docs" 2>/dev/null)" = $'700\n700\n500'
+chmod u+w "$ROOT/src/proj/docs"
+if [ -d "$ROOT/dst/proj/docs" ]; then chmod u+w "$ROOT/dst/proj/docs"; fi
+
+echo "== Directory merge rollback =="
+for key in F5 F6; do
+  make_sandbox
+  mkdir -p "$ROOT/src/proj/a-dir" "$ROOT/dst/proj/a-dir" "$ROOT/dst/proj/z-conflict"
+  echo incoming > "$ROOT/src/proj/a-dir/replaced.txt"
+  echo original > "$ROOT/dst/proj/a-dir/replaced.txt"
+  echo unrelated > "$ROOT/dst/proj/a-dir/unrelated.txt"
+  echo new > "$ROOT/src/proj/b-new.txt"
+  echo conflict > "$ROOT/src/proj/z-conflict"
+  chmod 500 "$ROOT/src/proj/docs"
+  cp -a "$ROOT/src" "$ROOT/expected-source"
+  cp -a "$ROOT/dst" "$ROOT/expected-destination"
+  run_case "$key" COMMANDER_TEST_PICK="$ROOT/src/proj" COMMANDER_TEST_CONFIRM=yes
+  check "$key reports the conflict in the final merge entry" dialog_has "conflict at"
+  check "$key restores overwritten entries and removes new entries" \
+    diff -r --no-dereference "$ROOT/expected-destination" "$ROOT/dst"
+  check "$key leaves the source intact on merge failure" \
+    diff -r --no-dereference "$ROOT/expected-source" "$ROOT/src"
+  check "$key preserves source mode and removes the failed staging tree" \
+    bash -c "[ \"\$(stat -c %a '$ROOT/src/proj/docs')\" = 500 ] && \
+             ! compgen -G '$ROOT/dst/.commander-copy-*' >/dev/null"
+  chmod u+w "$ROOT/src/proj/docs" "$ROOT/expected-source/proj/docs"
+done
+
+echo "== Transfer path safety =="
+make_sandbox
+cp -a "$ROOT/src" "$ROOT/expected"
+run_case "F5" COMMANDER_TEST_DST="$ROOT/src" \
+  COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt" COMMANDER_TEST_CONFIRM=yes
+check "copying a file onto itself is rejected" dialog_has "same file"
+check "copying onto itself leaves the original tree intact" \
+  diff -r --no-dereference "$ROOT/expected" "$ROOT/src"
+
+make_sandbox
+ln -s "$ROOT/src/proj/src" "$ROOT/alias"
+cp -a "$ROOT/src" "$ROOT/expected"
+run_case "F6" COMMANDER_TEST_DST="$ROOT/alias" \
+  COMMANDER_TEST_PICK="$ROOT/src/proj" COMMANDER_TEST_CONFIRM=yes
+check "moving a folder into a symlinked descendant is rejected" \
+  dialog_has "folder into itself"
+check "the recursive move leaves the original tree intact" \
+  diff -r --no-dereference "$ROOT/expected" "$ROOT/src"
+
+make_sandbox
+ln -s . "$ROOT/src/proj/self"
+ln -s missing "$ROOT/src/proj/dangling"
+run_case "F5" COMMANDER_TEST_PICK="$ROOT/src/proj"
+check "copy preserves recursive and dangling symlinks as links" \
+  diff -r --no-dereference "$ROOT/src/proj" "$ROOT/dst/proj"
+
+make_sandbox
+mkdir -p "$ROOT/unrelated/src"
+echo unrelated > "$ROOT/unrelated/src/a.txt"
+cp -a "$ROOT/unrelated" "$ROOT/expected"
+ln -s "$ROOT/unrelated" "$ROOT/dst/proj"
+run_case "F5" COMMANDER_TEST_PICK="$ROOT/src/proj" COMMANDER_TEST_CONFIRM=yes
+check "confirmed copy does not merge through a destination symlink" \
+  diff -r --no-dereference "$ROOT/expected" "$ROOT/unrelated"
 
 echo "== F6 Move =="
 make_sandbox
+cp -a "$ROOT/src" "$ROOT/expected"
 run_case "F6"
 check "full tree moved" \
-  bash -c "diff <(tree_of '$ROOT/src') <(tree_of '$ROOT/dst')"
+  diff -r --no-dereference "$ROOT/expected" "$ROOT/dst"
 check "source emptied" bash -c "[ -z \"\$(ls -A '$ROOT/src')\" ]"
+
+make_sandbox
+mkdir -m 700 "$ROOT/dst/proj"
+run_case "F6" COMMANDER_TEST_PICK="$ROOT/src/proj" COMMANDER_TEST_CONFIRM=yes
+check "move merges into an empty folder without replacing its mode" \
+  test "$(stat -c %a "$ROOT/dst/proj" 2>/dev/null)" = 700
+check "move into an empty folder transfers the tree and removes the source" \
+  bash -c "[ -f '$ROOT/dst/proj/src/a.txt' ] && [ ! -e '$ROOT/src/proj' ]"
+
+echo "== F6 Move while a source file changes =="
+make_sandbox
+mkdir -p "$ROOT/dst/proj/docs"
+echo 'original destination' > "$ROOT/dst/proj/docs/readme.md"
+cp -a "$ROOT/dst" "$ROOT/expected"
+# An existing destination forces the staged path. Edit the first file
+# copied while the workers pause before copying the remaining files.
+(
+  shopt -s nullglob
+  for ((attempt = 0; attempt < 200; attempt++)); do
+    for copied in "$ROOT"/dst/.commander-copy-*/item/*/*; do
+      if [ -f "$copied" ] && [ -s "$copied" ]; then
+        relative=${copied#*/item/}
+        echo 'edited during move' > "$ROOT/src/proj/$relative"
+        printf '%s\n' "$relative" > "$ROOT/changed-path"
+        exit 0
+      fi
+    done
+    sleep .05
+  done
+  exit 1
+) &
+edit_pid=$!
+run_case "F6" COMMANDER_TEST_PICK="$ROOT/src/proj" COMMANDER_TEST_CONFIRM=yes \
+  COMMANDER_TEST_COPY_PAUSE_MS=1000
+check "fixture edits an already copied file" wait "$edit_pid"
+check "moving a changed folder reports the change" \
+  dialog_has "source changed during the move"
+changed_path=$(cat "$ROOT/changed-path" 2>/dev/null)
+check "the newer contents stay in the source folder" \
+  grep -Fxq 'edited during move' "$ROOT/src/proj/$changed_path"
+check "the older destination remains intact and staging is removed" \
+  diff -r --no-dereference "$ROOT/expected" "$ROOT/dst"
 
 echo "== F6 Move across filesystems =="
 make_sandbox
-CROSS=/dev/shm/commander-test-cross
-rm -rf "$CROSS"
-if [ ! -d /dev/shm ]; then CROSS="$ROOT/dst2"; fi
-mkdir -p "$CROSS"
-run_case "F6" COMMANDER_TEST_DST="$CROSS"
-check "full tree arrived on the other filesystem" \
-  bash -c "[ -f '$CROSS/proj/src/a.txt' ] && [ -f '$CROSS/plain-file.txt' ]"
-check "source emptied (trash fallback)" \
-  bash -c "[ -z \"\$(ls -A '$ROOT/src')\" ]"
-rm -rf "$CROSS"
+for candidate in /dev/shm "$(cd "$(dirname "$BIN")/.." && pwd)"; do
+  if [ -d "$candidate" ] && [ -w "$candidate" ] &&
+     [ "$(stat -c %d "$candidate")" != "$(stat -c %d "$ROOT")" ]; then
+    CROSS=$(mktemp -d "$candidate/.commander-cross.XXXXXXXX") || continue
+    break
+  fi
+done
+if [ -z "$CROSS" ]; then
+  echo "  SKIP (no writable second filesystem)"
+else
+  chmod 700 "$ROOT/src/proj"
+  cp -a "$ROOT/src" "$ROOT/expected"
+  run_case "F6" COMMANDER_TEST_DST="$CROSS"
+  check "full tree arrived on the other filesystem" \
+    diff -r --no-dereference "$ROOT/expected" "$CROSS"
+  check "staged cross-filesystem move preserves the private folder mode" \
+    test "$(stat -c %a "$CROSS/proj" 2>/dev/null)" = 700
+  check "source emptied (trash fallback)" \
+    bash -c "[ -z \"\$(ls -A '$ROOT/src')\" ]"
+  rm -rf -- "$CROSS"
+  CROSS=""
+fi
 
 echo "== F7 Make directory =="
 make_sandbox
@@ -225,11 +382,9 @@ echo "== Terminal dock =="
 make_sandbox
 run_case "ctrl-grave"
 check "Ctrl+\` opens the docked terminal (panel A)" state_has "terminal=a"
-# The terminal now opens at 4/5 with BOTH panels compacted above it —
-# hidden=- proves neither panel hides; bottompct=80 the 4/5 split.
-check "terminal open keeps both panels at 4/5 height" \
-  bash -c "grep -q 'TEST-STATE:.*hidden=-' '$LOG' && \
-           grep -q 'bottompct=80' '$LOG'"
+# Leave room for both listings and a usable prompt, even on a short screen.
+check "terminal opens with both listings and room for the prompt" \
+  grep -Eq '^TEST-DOCK: lists=1/1 terminal-search=0 height=(1[4-9][0-9]|[2-9][0-9]{2})$' "$LOG"
 
 run_case "ctrl-grave ctrl-tab"
 check "Ctrl+Tab jumps to the other panel's terminal" \
@@ -251,7 +406,7 @@ check "F1 toggles help closed" state_has "help=closed"
 
 echo "== Bottom maximize (terminal) =="
 # The terminal no longer opens maximized — it opens at 4/5 with both
-# panels compacted — so the ⛶ toggle now goes UP to the maximized
+# listings visible — so the ⛶ toggle now goes UP to the maximized
 # squeeze first and back down on the second press. The toggle in both
 # directions is what these cases prove.
 make_sandbox
@@ -261,132 +416,31 @@ check "toggle maximizes the 4/5 terminal" state_has "maximized=yes"
 run_case "ctrl-grave maximize maximize"
 check "maximize toggles back to the 4/5 open" state_has "maximized=no"
 
-echo "== Big copy: progress dialog =="
-# The full 20 GiB case runs against the normal build; the sanitizer
-# build copies 20x slower, so it uses a proportionally smaller file.
-case "$BIN" in *asan*) BIGSIZE=2G; BIGWAIT=300; BIGTIMEOUT=360 ;;
-             *) BIGSIZE=20G; BIGWAIT=600; BIGTIMEOUT=660 ;; esac
-BIG="$HOME/commander-test-big"
-rm -rf "$BIG"; mkdir -p "$BIG/src" "$BIG/dst" "$BIG/home"
-free_kb=$(df --output=avail -k "$BIG" | tail -1)
-if [ "$free_kb" -lt 60000000 ]; then
-  echo "  SKIP (need ~60 GB free, have $((free_kb / 1024 / 1024)) GB)"
-else
-  # Real allocated space (not sparse) so the transfer actually takes
-  # seconds and the progress dialog has real ticks to report. The
-  # destination lives on tmpfs: on btrfs an on-disk copy would be an
-  # instant reflink clone and no tick would ever fire.
-  fallocate -l "$BIGSIZE" "$BIG/src/huge.bin"
-  BIGDST="$(mktemp -d /tmp/commander-big-dst.XXXX)"
-  env HOME="$BIG/home" \
-    GDK_BACKEND=x11 WAYLAND_DISPLAY= \
-    GSK_RENDERER=cairo NO_AT_BRIDGE=1 ASAN_OPTIONS=detect_leaks=0 \
-    COMMANDER_TEST_LOG=1 COMMANDER_TEST_DEBUG=1 \
-    COMMANDER_TEST_KEY="F5" COMMANDER_TEST_SRC="$BIG/src" \
-    COMMANDER_TEST_DST="$BIGDST" COMMANDER_TEST_WAIT="$BIGWAIT" \
-    timeout "$BIGTIMEOUT" xvfb-run -a dbus-run-session -- "$BIN" \
-    > "$LOGDIR/case-big.log" 2>/dev/null
-  check "$BIGSIZE copied bit-exact" cmp -s "$BIG/src/huge.bin" "$BIGDST/huge.bin"
-  check "progress dialog reported milestones" \
-    grep -q "TEST-TRANSFER: 100%" "$LOGDIR/case-big.log"
-fi
-rm -rf "$BIG" "$BIGDST"
-
-echo "== Cancel robustness: partial destination cleanup =="
-# Helper checks (plain functions, NOT nested bash -c: the quoting of
-# $b/$(basename ...) through two shell layers kept arriving single-
-# quoted and unexpanded, which made the checks fail unconditionally).
-sizes_ok () { # every destination file must match its source's size
-  local f b s1 s2
-  for f in "$1/dst"/*; do
-    [ -e "$f" ] || continue
-    b=$(basename "$f")
-    s1=$(stat -c%s "$f") || return 1
-    s2=$(stat -c%s "$1/src/$b") || return 1
-    [ "$s1" = "$s2" ] || return 1
-  done
-}
-
-bits_ok () { # every source file must exist bit-exact in the destination
-  local f b
-  for f in "$1/src"/*; do
-    b=$(basename "$f")
-    cmp -s "$f" "$1/dst/$b" || return 1
-  done
-}
-
-# This platform's GIO hands big copies to the kernel, so progress is
-# reported in jumps (one callback per finished file, never per chunk):
-# a single huge file would be at 0% until the instant it is done, and
-# no 200 ms tick could ever cancel it mid-way. The job below is
-# therefore multi-file with one big FIRST file: when it finishes, the
-# reported fraction jumps straight past 40%, and COMMANDER_TEST_CANCEL_AT
-# fires the real Cancel path while the remaining small files are still
-# in flight. Checks hold whether or not the platform can interrupt an
-# in-flight copy: completed files stay, the rest never arrive, and no
-# file is ever left partially written.
-# (Not run_case: it hardcodes timeout 40, too short for these runs.)
-# The small files are sized so a 200 ms tick usually catches one of
-# them mid-copy — that is the moment the partial-destination cleanup
-# actually gets exercised.
-case "$BIN" in *asan*) CBIG=512M;  CSIZE=512M; CWAIT=60; CTIMEOUT=180 ;;
-             *)        CBIG=1536M; CSIZE=512M; CWAIT=30; CTIMEOUT=120 ;; esac
-CDIR="$(mktemp -d /tmp/commander-cancel.XXXX)"
-mkdir -p "$CDIR/src" "$CDIR/dst" "$CDIR/home"
-fallocate -l "$CBIG" "$CDIR/src/big.bin"
-i=1
-while [ $i -le 12 ]; do
-  fallocate -l "$CSIZE" "$(printf '%s/src/s%02d.bin' "$CDIR" "$i")"
-  i=$((i + 1))
+echo "== Transfer cancellation and retry =="
+make_sandbox
+rm -rf -- "$ROOT/src"
+mkdir -p "$ROOT/src"
+for i in 1 2 3 4; do
+  head -c 1000000 /dev/urandom > "$ROOT/src/$i.bin"
 done
+printf 'original destination' > "$ROOT/dst/2.bin"
+run_case "F5" COMMANDER_TEST_CONFIRM=yes COMMANDER_TEST_COPY_PAUSE_MS=350 \
+  COMMANDER_TEST_CANCEL_AT=25
+check "cancelled transfer never reports completion" \
+  bash -c "! grep -q 'TEST-TRANSFER: 100%' '$LOG'"
+check "completed item remains bit-exact" cmp -s "$ROOT/src/1.bin" "$ROOT/dst/1.bin"
+check "cancel leaves an existing destination intact" \
+  bash -c "[ \"\$(cat '$ROOT/dst/2.bin')\" = 'original destination' ]"
+check "no transfer staging files or later items remain" \
+  bash -c "[ \"\$(ls -A '$ROOT/dst' | wc -l)\" -eq 2 ]"
+check "all original files survive the cancelled copy" \
+  bash -c "[ \"\$(ls -A '$ROOT/src' | wc -l)\" -eq 4 ]"
 
-env HOME="$CDIR/home" \
-  GDK_BACKEND=x11 WAYLAND_DISPLAY= \
-  GSK_RENDERER=cairo NO_AT_BRIDGE=1 ASAN_OPTIONS=detect_leaks=0 \
-  COMMANDER_TEST_LOG=1 COMMANDER_TEST_DEBUG=1 \
-  COMMANDER_TEST_KEY="F5" COMMANDER_TEST_SRC="$CDIR/src" \
-  COMMANDER_TEST_DST="$CDIR/dst" COMMANDER_TEST_CANCEL_AT=40 \
-  COMMANDER_TEST_WAIT="$CWAIT" \
-  timeout "$CTIMEOUT" xvfb-run -a dbus-run-session -- "$BIN" \
-  > "$LOGDIR/case-cancel.log" 2>/dev/null
-
-check "cancel at 40% stops the transfer (no 100% milestone)" \
-  bash -c "! grep -q 'TEST-TRANSFER: 100%' '$LOGDIR/case-cancel.log'"
-check "big first file completed before the cancel landed" \
-  cmp -s "$CDIR/src/big.bin" "$CDIR/dst/big.bin"
-check "transfer really stopped: not everything arrived" \
-  bash -c "[ \$(ls -A '$CDIR/dst' | wc -l) -lt 13 ]"
-check "no partial destination file left behind" sizes_ok "$CDIR"
-check "source survives the cancelled copy" \
-  bash -c "[ \$(ls -A '$CDIR/src' | wc -l) -eq 13 ]"
-
-# A retry of the same copy must then succeed bit-exact. The leftovers
-# from the cancelled run trigger the overwrite confirmation, so answer
-# it automatically.
-env HOME="$CDIR/home" \
-  GDK_BACKEND=x11 WAYLAND_DISPLAY= \
-  GSK_RENDERER=cairo NO_AT_BRIDGE=1 ASAN_OPTIONS=detect_leaks=0 \
-  COMMANDER_TEST_LOG=1 COMMANDER_TEST_DEBUG=1 \
-  COMMANDER_TEST_CONFIRM=yes \
-  COMMANDER_TEST_KEY="F5" COMMANDER_TEST_SRC="$CDIR/src" \
-  COMMANDER_TEST_DST="$CDIR/dst" \
-  COMMANDER_TEST_WAIT="$CWAIT" \
-  timeout "$CTIMEOUT" xvfb-run -a dbus-run-session -- "$BIN" \
-  > "$LOGDIR/case-cancel-retry.log" 2>/dev/null
-
-check "retry after cancel copies everything bit-exact" bits_ok "$CDIR"
-check "retry reaches 100%" \
-  grep -q "TEST-TRANSFER: 100%" "$LOGDIR/case-cancel-retry.log"
-# U5a: mid-progress milestones carry the speed/ETA suffix. (The big-copy
-# case above is ONE file, and this platform's GIO reports only 0%/100%
-# for a single file — this multi-file job is what emits mid lines.)
-# NB: the CANCELLED run only gets a couple of mid lines before the
-# cancel lands — speed needs two samples ≥0.5 s apart, so it may not
-# have one yet. The retry run always completes and always carries the
-# suffix on its mid lines; assert there.
-check "mid-progress lines carry the speed/ETA suffix" \
-  grep -qE 'TEST-TRANSFER: [0-9]+%.*B/s' "$LOGDIR/case-cancel-retry.log"
-rm -rf "$CDIR"
+run_case "F5" COMMANDER_TEST_CONFIRM=yes COMMANDER_TEST_COPY_PAUSE_MS=350
+check "retry copies every file bit-exact" diff -r "$ROOT/src" "$ROOT/dst"
+check "retry reaches 100%" grep -q "TEST-TRANSFER: 100%" "$LOG"
+check "intermediate progress displays transfer speed" \
+  grep -qE 'TEST-TRANSFER: [0-9]+%.*B/s' "$LOG"
 
 echo "== Ctrl+M mass rename =="
 # Driven by COMMANDER_TEST_MRENAME (see the hook blocks in window.c and
@@ -441,6 +495,28 @@ run_case "escape" COMMANDER_TEST_SRC="$MR" \
          COMMANDER_TEST_MRENAME="same{ext}"
 check "duplicate target names abort the whole batch" \
   bash -c "[ -f '$MR/a.txt' ] && [ -f '$MR/b.txt' ]"
+
+make_sandbox
+MR="$ROOT/mr"
+mkdir -p "$MR"
+echo small > "$MR/1.txt"
+echo larger > "$MR/2.txt"
+run_case "escape" COMMANDER_TEST_SRC="$MR" COMMANDER_TEST_SORT="size:desc" \
+         COMMANDER_TEST_MRENAME="{n}{ext}"
+check "mass rename swaps two occupied names without overwriting" \
+  bash -c "[ \"\$(cat '$MR/1.txt')\" = larger ] && [ \"\$(cat '$MR/2.txt')\" = small ]"
+
+make_sandbox
+MR="$ROOT/mr"
+mkdir -p "$MR"
+long_name="$(printf '%0250d' 0 | tr 0 z).txt"
+echo short > "$MR/a.txt"
+echo long > "$MR/$long_name"
+cp -a "$MR" "$ROOT/expected"
+run_case "escape" COMMANDER_TEST_SRC="$MR" COMMANDER_TEST_MRENAME="backup_{name}{ext}"
+check "a late mass rename error is reported" dialog_has "Mass rename failed"
+check "a late mass rename error restores all original names and contents" \
+  diff -r --no-dereference "$ROOT/expected" "$MR"
 
 echo "== Quick filter (Ctrl+O bar) =="
 # COMMANDER_TEST_FILTER feeds the active panel's filter entry at
@@ -605,47 +681,22 @@ run_case "escape" COMMANDER_TEST_KEEP_DIRS=1 \
 check "run 2 restored panel A's directory" \
   state_has "patha=$ROOT/src/proj"
 
-echo "== N2: viewer/help open maximized by default =="
-# pane-maximized defaults to TRUE: F3 alone must land in the maximized
-# state (the terminal is exempt — it always opens at 4/5); the explicit
-# "maximize" toggle (the ⛶ path) un-maximizes, and
-# two runs sharing the keyfile HOME prove the choice persists. In the
-# maximized state only the active panel's path row shows (hidden= names
-# the hidden panel) and Tab must still switch panels.
+echo "== Viewer defaults to split view and remembers explicit maximization =="
 make_sandbox
 run_case "F3" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
-check "viewer opens maximized (pane-maximized default)" \
-  bash -c "grep -q 'TEST-STATE:.*viewer=open' '$LOG' && \
-           grep -q 'maximized=yes' '$LOG'"
-check "maximized view hides the inactive panel" \
-  bash -c "grep -q 'TEST-STATE:.*maximized=yes hidden=b' '$LOG'"
-
+check "viewer opens with both listings visible" state_has "viewer=open.*maximized=no hidden=-"
 run_case "F3 maximize" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
-check "the maximize toggle un-maximizes the opened viewer" \
-  bash -c "grep -q 'TEST-STATE:.*viewer=open' '$LOG' && \
-           grep -q 'maximized=no' '$LOG'"
-check "un-maximizing restores both panels" \
-  grep -q "TEST-STATE:.*maximized=no hidden=-" "$LOG"
-
-run_case "F3 tab" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
-check "Tab switches panels while maximized (hidden panel follows)" \
-  bash -c "grep -q 'TEST-STATE:.*active=b' '$LOG' && \
-           grep -q 'maximized=yes hidden=a' '$LOG'"
-
-# Same two-run keyfile pattern as the show-hidden / P1 persistence
-# cases: run 1 toggles the state off (the toggle writes the config),
-# run 2 must come back un-maximized.
-run_case "maximize" GSETTINGS_BACKEND=keyfile \
-         GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR"
-check "run 1 stored pane-maximized off" \
-  bash -c "grep -q 'pane-maximized=false' \
-           '$ROOT/home/.config/glib-2.0/settings/keyfile'"
-
-run_case "F3" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt" \
-         GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR"
-check "run 2 restored the un-maximized state" \
-  bash -c "grep -q 'TEST-STATE:.*viewer=open' '$LOG' && \
-           grep -q 'maximized=no' '$LOG'"
+check "maximizing hides the inactive panel" state_has "viewer=open.*maximized=yes hidden=b"
+run_case "F3 maximize tab" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
+check "Tab switches panels while maximized" state_has "active=b.*maximized=yes hidden=a"
+run_case "F3 maximize maximize" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
+check "un-maximizing restores both panels" state_has "maximized=no hidden=-"
+run_case "maximize"
+check "maximize ignores a closed dock" state_has "bottom=hidden.*maximized=no hidden=-"
+run_case "F3 maximize" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt" GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR"
+check "run 1 stored pane-maximized on" grep -q 'pane-maximized=true' "$ROOT/home/.config/glib-2.0/settings/keyfile"
+run_case "F3" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt" GSETTINGS_BACKEND=keyfile GSETTINGS_SCHEMA_DIR="$SCHEMA_DIR"
+check "run 2 restored explicit maximization" state_has "viewer=open.*maximized=yes"
 
 echo "== N1: classic menu bar =="
 # Headless, the bar's buttons cannot be clicked; the cheapest real
@@ -734,8 +785,8 @@ make_sandbox
 run_case "dblclick" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
 check "first double-click opens the file in the viewer" \
   state_has "viewer=open viewfile=plain-file.txt"
-check "it opens in the persisted maximized state (like F3)" \
-  state_has "maximized=yes"
+check "it opens in split view by default (like F3)" \
+  state_has "maximized=no"
 
 run_case "dblclick dblclick" COMMANDER_TEST_PICK="$ROOT/src/plain-file.txt"
 check "second double-click on the same file closes the viewer" \
@@ -748,7 +799,6 @@ check "Enter still opens (viewer open after two Enters)" \
   state_has "viewer=open viewfile=plain-file.txt"
 
 # ---------------------------------------------------------------------
-[ "$FAIL" -eq 0 ] && rm -rf "$ROOT" || echo "(logs kept in $LOG)"
 echo
 echo "============================="
 echo " passed: $PASS   failed: $FAIL"
